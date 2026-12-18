@@ -65,3 +65,24 @@ the final value after module merging.
 cycles, references to undefined rules, and empty rules.
 
 Run the contract tests with `nix flake check path:.`.
+
+## Compatibility with Purposes
+
+This library runs entirely in Nix. [Purposes](https://github.com/khimoo/purposes)
+defines the DSL and the [semantics of shared operations](https://github.com/khimoo/purposes/blob/main/spec/semantics.md).
+We follow those semantics for exact assignments, membership, conflicts and
+assumptions in the shared subset. Feature and API parity are optional.
+Nix expressions can construct rules and pass packages directly. This library
+checks reachable rules and compares package outputs. The DSL compiler also
+checks unselected declarations and can answer reverse queries.
+
+For development, run the shared cases against a local Purposes checkout.
+From this repository, with both checkouts in the same parent directory, run
+
+```sh
+nix-instantiate --eval --strict tests/conformance.nix --argstr cases "$PWD/../purposes/spec/cases.json"
+```
+
+The command prints the number of passing cases or fails with case names.
+It reads only JSON from the other checkout. Normal use and `nix flake check`
+require no Purposes checkout or compiler.
