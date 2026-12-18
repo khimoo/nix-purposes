@@ -2,7 +2,12 @@
 let
   identity =
     value:
-    if lib.isDerivation value then
+    if builtins.isList value then
+      [
+        "list"
+        (map identity value)
+      ]
+    else if lib.isDerivation value then
       [
         "output"
         value.outPath
@@ -19,7 +24,7 @@ let
         value
       ]
     else
-      throw "purposes: expected a boolean, integer, string or package";
+      throw "purposes: expected a boolean, integer, string, package or list";
 
   requirement =
     kind: path: value:
@@ -54,6 +59,80 @@ let
       )
     );
 
+  # Group before emitting definitions. Nix concatenates list definitions even
+  # when two purposes request exactly the same list.
+  definitions =
+    requirements:
+    let
+      byPath = lib.groupBy (
+        r:
+        assert lib.assertMsg (builtins.elem r.kind [
+          "equals"
+          "contains"
+        ]) "purposes: expected an equality or membership";
+        builtins.toJSON r.path
+      ) requirements;
+      combine =
+        group:
+        let
+          inherit (builtins.head group) path;
+          equalities = builtins.filter (r: r.kind == "equals") group;
+          members = builtins.filter (r: r.kind == "contains") group;
+          exact = (builtins.head equalities).value;
+          required = map (r: r.value) members;
+          matches = v: identity v == identity exact;
+          consistent =
+            builtins.all (r: matches r.value) (builtins.tail equalities)
+            && (
+              required == [ ]
+              || (
+                builtins.isList exact && builtins.all (v: builtins.elem (identity v) (map identity exact)) required
+              )
+            );
+        in
+        {
+          inherit path;
+          value =
+            if equalities == [ ] then
+              lib.unique required
+            else if consistent then
+              exact
+            else
+              throw "purposes: conflicting requirements for ${lib.showOption path}";
+        };
+    in
+    map combine (builtins.attrValues byPath);
+
+  # Paths can be determined before the module's package set is available.
+  moduleFor =
+    requirements:
+    { config, ... }:
+    let
+      emit = r: lib.setAttrByPath r.path r.value;
+      check =
+        r:
+        let
+          actual = lib.attrByPath r.path null config;
+          matches = v: identity v == identity r.value;
+        in
+        {
+          assertion =
+            if r.kind == "contains" then
+              builtins.isList actual && builtins.any matches actual
+            else
+              actual != null && matches actual;
+          message = "purposes: ${lib.showOption r.path} failed ${r.kind}";
+        };
+    in
+    {
+      config = lib.mkMerge (
+        (map emit (definitions requirements))
+        ++ [
+          { assertions = map check requirements; }
+        ]
+      );
+    };
+
   resolve =
     { rules, purposes }:
     let
@@ -81,24 +160,7 @@ let
       requirements = builtins.filter (a: a.kind != "assume") atoms;
       assumptions = map (a: a.name) (builtins.filter (a: a.kind == "assume") atoms);
 
-      module =
-        { config, ... }:
-        let
-          emit = r: lib.setAttrByPath r.path (if r.kind == "contains" then [ r.value ] else r.value);
-          check =
-            r:
-            let
-              actual = lib.getAttrFromPath r.path config;
-              matches = v: identity v == identity r.value;
-            in
-            {
-              assertion = if r.kind == "contains" then builtins.any matches actual else matches actual;
-              message = "purposes: ${lib.showOption r.path} failed ${r.kind}";
-            };
-        in
-        {
-          config = lib.mkMerge ((map emit requirements) ++ [ { assertions = map check requirements; } ]);
-        };
+      module = moduleFor requirements;
     in
     {
       inherit
@@ -110,7 +172,7 @@ let
     };
 in
 {
-  inherit resolve;
+  inherit resolve moduleFor;
   equals = requirement "equals";
   contains = requirement "contains";
   package = requirement "contains" [

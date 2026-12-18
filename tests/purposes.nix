@@ -62,7 +62,114 @@ let
   rejects = plan: !(builtins.tryEval (builtins.deepSeq plan.requirements true)).success;
   rejectsRules = rules: rejects (p.resolve { inherit rules; purposes = [ "a" ]; });
 
+  portPlan =
+    atoms:
+    p.resolve {
+      rules.a = atoms;
+      purposes = [ "a" ];
+    };
+  exact = p.equals ports [
+    443
+    22
+    443
+  ];
+  checks = extra: builtins.all (a: a.assertion) (evaluate (portPlan [ exact ]) extra).assertions;
+  invalidList =
+    atoms:
+    !(builtins.tryEval (
+      builtins.deepSeq (evaluate (portPlan atoms) { }).networking.firewall.allowedTCPPorts true
+    )).success;
   failures = lib.runTests {
+    testExactListAndMember = {
+      expr =
+        (evaluate (portPlan [
+          exact
+          exact
+          (p.contains ports 22)
+        ]) { }).networking.firewall.allowedTCPPorts;
+      expected = [
+        443
+        22
+        443
+      ];
+    };
+    testEmptyList = {
+      expr = (evaluate (portPlan [ (p.equals ports [ ]) ]) { }).networking.firewall.allowedTCPPorts;
+      expected = [ ];
+    };
+    testDifferentListsConflict = {
+      expr = map invalidList [
+        [
+          exact
+          (p.equals ports [
+            22
+            443
+            443
+          ])
+        ]
+        [
+          exact
+          (p.equals ports [
+            443
+            22
+          ])
+        ]
+        [
+          exact
+          (p.contains ports 80)
+        ]
+        [
+          (p.equals ports [ ])
+          (p.contains ports 22)
+        ]
+      ];
+      expected = [
+        true
+        true
+        true
+        true
+      ];
+    };
+    testExactAfterMerge = {
+      expr = map checks [
+        { }
+        { networking.firewall.allowedTCPPorts = [ 80 ]; }
+        {
+          networking.firewall.allowedTCPPorts = lib.mkForce [
+            22
+            443
+            443
+          ];
+        }
+        {
+          networking.firewall.allowedTCPPorts = lib.mkForce [
+            443
+            22
+          ];
+        }
+      ];
+      expected = [
+        true
+        false
+        false
+        false
+      ];
+    };
+    testPreselectedRequirements = {
+      expr =
+        (evaluate {
+          module = p.moduleFor [
+            exact
+            exact
+            (p.contains ports 22)
+          ];
+        } { }).networking.firewall.allowedTCPPorts;
+      expected = [
+        443
+        22
+        443
+      ];
+    };
     testTransitiveSelection = {
       expr = builtins.attrNames combined.selected;
       expected = [ "access" "development" "sshPort" "sync" ];
@@ -128,7 +235,7 @@ let
       expr = map (atom: rejectsRules { a = [ atom ]; }) [
         (p.equals [ ] true)
         (p.contains [ "networking" "" ] 22)
-        (p.equals ssh [ true ])
+        (p.equals ssh [ { invalid = true; } ])
         (p.assume "")
       ];
       expected = [ true true true true ];

@@ -40,7 +40,25 @@ A conflicting override causes evaluation of the system build target to fail.
 - `assume name` records a condition for you to verify.
 
 Option paths are nonempty lists of attribute names. Values can be booleans,
-integers, strings, or packages. The library compares packages by output path.
+integers, strings, packages, or finite lists of these values. The library compares
+packages by output path. List equality includes order and repetitions.
+
+```nix
+let
+  p = inputs.nix-purposes.lib.purposes;
+  path = [ "fonts" "fontconfig" "defaultFonts" "monospace" ];
+in
+p.moduleFor [
+  (p.equals path [ "PlemolJP" "Noto Sans Mono" ])
+  (p.contains path "Noto Sans Mono")
+]
+```
+
+Use `moduleFor` when the requirements have already been selected. An exact
+list defines the option once. Every membership must occur in that list.
+Distinct exact lists conflict. With membership alone the module contributes
+the required items and allows other modules to add more. Assertions check
+the final value after module merging.
 
 `resolve { rules, purposes }` returns `selected`, the reachable rules, and
 `requirements` and `assumptions`, both deduplicated. It rejects reachable
